@@ -17,6 +17,7 @@ export function LoadingBar({ loading }: { loading: boolean }) {
     if (loading) {
       setShow(true);
       setPct(0);
+      
       timers.current.push(setTimeout(() => setPct(25), 60));
       timers.current.push(setTimeout(() => setPct(55), 500));
       timers.current.push(setTimeout(() => setPct(78), 1200));
@@ -40,10 +41,10 @@ export function LoadingBar({ loading }: { loading: boolean }) {
     <div
       style={{
         position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        height: 3,
+        top: 5,
+        left: 5,
+        right: 5,
+        height: 10,
         zIndex: 9999,
         background: "rgba(0,0,0,.07)",
       }}
@@ -54,7 +55,7 @@ export function LoadingBar({ loading }: { loading: boolean }) {
           width: `${pct}%`,
           background: "var(--red)",
           transition: pct === 100 ? "width .25s ease-out" : "width .6s ease",
-          borderRadius: "0 2px 2px 0",
+          borderRadius: "0 7px 7px 0",
         }}
       />
     </div>
