@@ -17,7 +17,7 @@ import styles from "./styles.module.css";
 type Draft = { purpose: Purpose; form_data: Record<string, unknown>; updated_at: string };
 
 const PURPOSE_LABEL: Record<Purpose, string> = { pg: "Hostel", rent: "Rent", sale: "Sale" };
-
+const OTP_ENABLED = false;
 type Props = {
   initialHasSession: boolean;
   initialDraft: Draft | null;
@@ -69,6 +69,7 @@ export default function PostPropertyClient({
   const [name, setName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [otp, setOtp] = useState("");
+  const [password, setPassword] = useState("");
   const [identifyErr, setIdentifyErr] = useState("");
   const [identifying, setIdentifying] = useState(false);
   const [cooldown, setCooldown] = useState(0);
@@ -125,6 +126,8 @@ export default function PostPropertyClient({
   async function choosePurpose(p: Purpose) {
     if (hasSession) { activatePurpose(p); return; }
 
+  if (!OTP_ENABLED) { await identifyWithoutOtp(p); return; }
+
     // Not identified yet — validate details and send an OTP before
     // proceeding into the wizard.
     setIdentifyErr("");
@@ -149,6 +152,39 @@ export default function PostPropertyClient({
     setIdentityStep("otp");
     startCooldown();
   }
+  async function identifyWithoutOtp(p: Purpose | null) {
+  setIdentifyErr("");
+  const cleanedName = name.trim();
+  const cleanedPhone = whatsapp.replace(/\D/g, "");
+  if (!cleanedName) { setIdentifyErr("Enter your name"); return; }
+  if (cleanedPhone.length !== 10) { setIdentifyErr("Enter a valid 10-digit WhatsApp number"); return; }
+  if (password.length < 6) { setIdentifyErr("Password kam se kam 6 character ka rakho"); return; }
+
+  setPendingPurpose(p);
+  setIdentifying(true);
+  const res = await fetch("/api/dealer/identify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: cleanedName, whatsapp: cleanedPhone, password }),
+  });
+  const data = await res.json();
+  setIdentifying(false);
+  if (!res.ok) { setIdentifyErr(data.error ?? "Something went wrong. Please try again."); return; }
+
+  const finalName = data.name ?? cleanedName;
+  setHasSession(true);
+  setSellerName(finalName);
+  setSellerPhone(cleanedPhone);
+  setPassword("");
+
+  if (reverifying) {
+    setReverifying(false);
+    setPendingPurpose(null);
+    return;
+  }
+  if (p) activatePurpose(p, finalName);
+  setPendingPurpose(null);
+}
 
   async function verifyIdentityOtp() {
     const cleanedOtp = otp.replace(/\D/g, "");
@@ -199,6 +235,7 @@ export default function PostPropertyClient({
   // which it always is by the time someone is mid-wizard wanting to swap
   // numbers. This always sends, regardless of session state.
   async function sendReverifyOtp() {
+    if (!OTP_ENABLED) { await identifyWithoutOtp(null); return; }
     setIdentifyErr("");
     const cleanedName = name.trim();
     const cleanedPhone = whatsapp.replace(/\D/g, "");
@@ -291,6 +328,13 @@ export default function PostPropertyClient({
                 onChange={(e) => setWhatsapp(e.target.value)}
                 style={{ width: "100%", border: "1px solid var(--line)", borderRadius: 9, padding: "12px 14px", fontSize: 15, background: "var(--bg)", color: "var(--ink)", outline: "none" }}
               />
+              <input
+  type="password"
+  placeholder="Password (Min 6 characters)"
+  value={password}
+  onChange={(e) => setPassword(e.target.value)}
+  style={{ width: "100%", border: "1px solid var(--line)", borderRadius: 9, padding: "12px 14px", fontSize: 15, background: "var(--bg)", color: "var(--ink)", outline: "none", marginTop: 10 }}
+/>
               {identifyErr && <p style={{ color: "var(--red)", fontSize: 13, marginTop: 8 }}>{identifyErr}</p>}
               <button
                 onClick={sendReverifyOtp}
@@ -401,11 +445,18 @@ export default function PostPropertyClient({
                 onChange={(e) => setWhatsapp(e.target.value)}
                 style={{ width: "100%", border: "1px solid var(--line)", borderRadius: 9, padding: "12px 14px", fontSize: 15, background: "var(--bg)", color: "var(--ink)", outline: "none" }}
               />
+              <input
+  type="password"
+  placeholder="Password (Min 6 characters)"
+  value={password}
+  onChange={(e) => setPassword(e.target.value)}
+  style={{ width: "100%", border: "1px solid var(--line)", borderRadius: 9, padding: "12px 14px", fontSize: 15, background: "var(--bg)", color: "var(--ink)", outline: "none", marginTop: 10 }}
+/>
               {identifyErr && (
                 <p style={{ color: "var(--red)", fontSize: 13, marginTop: 8 }}>{identifyErr}</p>
               )}
               <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 10, lineHeight: 1.5 }}>
-                We&apos;ll send a WhatsApp code to this number to confirm it&apos;s yours, then use it to send you leads.
+               Use the same number and password to log in again.
               </p>
             </div>
           )}
@@ -428,6 +479,12 @@ export default function PostPropertyClient({
                 style={{ width: "100%", border: "1px solid var(--line)", borderRadius: 9, padding: "12px 14px", fontSize: 20, letterSpacing: 6, textAlign: "center", background: "var(--bg)", color: "var(--ink)", outline: "none", marginBottom: 10 }}
                 autoFocus
               />
+              <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 10 }}>
+  Already a partner?{" "}
+  <a href="/dealer/login" style={{ color: "var(--color-primary)", fontWeight: 700, textDecoration: "none" }}>
+    Login
+  </a>
+</p>
               {identifyErr && (
                 <p style={{ color: "var(--red)", fontSize: 13, marginBottom: 8 }}>{identifyErr}</p>
               )}

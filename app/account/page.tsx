@@ -240,6 +240,12 @@ export default function AccountPage() {
                 <button onClick={sendOtp} disabled={loading} style={{ ...primaryBtnStyle, opacity: loading ? 0.7 : 1 }}>
                   {loading ? "Sending…" : "Send OTP →"}
                 </button>
+                <p style={{ textAlign: "center", fontSize: 14, color: "var(--muted)", marginTop: 14 }}>
+  Property owner or broker?{" "}
+  <a href="/dealer/login" style={{ color: "var(--color-primary)", fontWeight: 700, textDecoration: "none" }}>
+    Partner login
+  </a>
+</p>
               </div>
             </>
           ) : (

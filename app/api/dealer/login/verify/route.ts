@@ -1,20 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { createDealerSession, setDealerSessionCookie } from "@/lib/dealerSession";
 
-function hashOtp(otp: string, phone: string): string {
-  return crypto.createHash("sha256").update(`${otp}:${phone}`).digest("hex");
-}
+const MAX_FAILS = 5;
+const LOCK_MINUTES = 10;
 
-type OtpRow = { id: number; otp_hash: string; attempts: number };
-type DealerRow = { id: number; name: string; can_login: boolean };
+type DealerRow = {
+  id: number;
+  name: string;
+  can_login: boolean;
+  password_hash: string | null;
+  failed_attempts: number | null;
+  locked_until: string | null;
+};
 
-/* Existing-dealer login only — an unrecognized phone number is rejected,
-   never auto-created here. First-time owner onboarding (which DOES create
-   a dealer row) is a deliberately separate endpoint/purpose
-   (owner_post) so "log in" and "create an account" stay conceptually
-   distinct even though both run through the same OTP mechanism. */
+/* Existing-dealer login only — unknown number reject hota hai, kabhi auto-create nahi.
+   (Naye owner ka account /api/dealer/identify se banta hai.) */
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
@@ -23,14 +25,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const phone = String(body.phone ?? "").replace(/\D/g, "");
-  const otp = String(body.otp ?? "").replace(/\D/g, "");
+  const phone = String(body.phone ?? "").replace(/\D/g, "").slice(-10);
+  const password = typeof body.password === "string" ? body.password : "";
 
   if (phone.length !== 10) {
     return NextResponse.json({ error: "Invalid phone number" }, { status: 400 });
   }
-  if (otp.length !== 6) {
-    return NextResponse.json({ error: "Enter the 6-digit OTP" }, { status: 400 });
+  if (!password) {
+    return NextResponse.json({ error: "Enter your password" }, { status: 400 });
   }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -41,71 +43,17 @@ export async function POST(req: NextRequest) {
 
   const db = createClient(url, serviceRole, { auth: { persistSession: false } });
 
-  const { data: otpRow } = await db
-    .from("otp_verifications")
-    .select("id, otp_hash, attempts")
-    .eq("phone", phone)
-    .eq("purpose", "dealer_login")
-    .is("verified_at", null)
-    .gt("expires_at", new Date().toISOString())
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle() as { data: OtpRow | null };
-
-  if (!otpRow) {
-    return NextResponse.json(
-      { error: "OTP expired or not found. Please request a new OTP." },
-      { status: 400 }
-    );
-  }
-
-  if (otpRow.attempts >= 3) {
-    return NextResponse.json(
-      { error: "Too many attempts. Please request a new OTP." },
-      { status: 429 }
-    );
-  }
-
-  const computed = hashOtp(otp, phone);
-  const storedBuf = Buffer.from(otpRow.otp_hash, "hex");
-  const computedBuf = Buffer.from(computed, "hex");
-  const match =
-    storedBuf.length === computedBuf.length &&
-    crypto.timingSafeEqual(storedBuf, computedBuf);
-
-  if (!match) {
-    const newAttempts = otpRow.attempts + 1;
-    await db.from("otp_verifications").update({ attempts: newAttempts }).eq("id", otpRow.id);
-    const rem = 3 - newAttempts;
-    if (rem <= 0) {
-      return NextResponse.json(
-        { error: "Too many attempts. Please request a new OTP." },
-        { status: 429 }
-      );
-    }
-    return NextResponse.json(
-      { error: `Incorrect OTP. ${rem} attempt${rem === 1 ? "" : "s"} remaining.` },
-      { status: 400 }
-    );
-  }
-
-  await db
-    .from("otp_verifications")
-    .update({ verified_at: new Date().toISOString() })
-    .eq("id", otpRow.id);
-
   const { data: dealer } = await db
     .from("dealers")
-    .select("id, name, can_login")
+    .select("id, name, can_login, password_hash, failed_attempts, locked_until")
     .or(`phone.eq.${phone},phone.eq.91${phone}`)
+    .order("id", { ascending: true })
+    .limit(1)
     .maybeSingle() as { data: DealerRow | null };
 
   if (!dealer) {
     return NextResponse.json(
-      {
-        error: "This number is not registered as a partner.",
-        code: "not_registered",
-      },
+      { error: "This number is not registered as a partner.", code: "not_registered" },
       { status: 403 }
     );
   }
@@ -114,6 +62,35 @@ export async function POST(req: NextRequest) {
       { error: "This account's login has been disabled. Contact admin." },
       { status: 403 }
     );
+  }
+  if (!dealer.password_hash) {
+    return NextResponse.json(
+      { error: "Is number pe abhi password set nahi hai. Admin se contact karo." },
+      { status: 403 }
+    );
+  }
+
+  if (dealer.locked_until && new Date(dealer.locked_until) > new Date()) {
+    return NextResponse.json(
+      { error: "Bahut galat attempts. Kuch der baad try karo." },
+      { status: 429 }
+    );
+  }
+
+  const ok = await bcrypt.compare(password, dealer.password_hash);
+  if (!ok) {
+    const fails = (dealer.failed_attempts ?? 0) + 1;
+    const update: { failed_attempts: number; locked_until?: string } = { failed_attempts: fails };
+    if (fails >= MAX_FAILS) {
+      update.locked_until = new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString();
+      update.failed_attempts = 0;
+    }
+    await db.from("dealers").update(update).eq("id", dealer.id);
+    return NextResponse.json({ error: "Number ya password galat hai" }, { status: 401 });
+  }
+
+  if (dealer.failed_attempts) {
+    await db.from("dealers").update({ failed_attempts: 0, locked_until: null }).eq("id", dealer.id);
   }
 
   const sessionId = await createDealerSession(dealer.id, req.headers.get("user-agent"));

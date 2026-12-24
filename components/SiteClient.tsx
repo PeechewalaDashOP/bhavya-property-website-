@@ -872,6 +872,7 @@ export default function SiteClient({ properties, dealers, areas, localities = []
           <a href="#about">About</a>
           <a href="#contact">Contact</a>
           <a href="/account">{studentAuth?.loggedIn ? `👤 ${studentAuth.name || "My Account"}` : "Login / Sign up"}</a>
+          <a href="/dealer/login">Partner Login</a>
         </nav>
         <div className="sp" />
         {/* next/link (not router.push) so this route is prefetched as soon as
@@ -900,6 +901,7 @@ export default function SiteClient({ properties, dealers, areas, localities = []
         <a href="#about">About Us</a>
         <a href="#contact">Contact / Enquiry</a>
         <a href="/account">{studentAuth?.loggedIn ? `👤 ${studentAuth.name || "My Account"}` : "Login / Sign up"}</a>
+        <a href="/dealer/login">Partner Login</a>
       </div>
 
       {/* HERO + SEARCH */}
